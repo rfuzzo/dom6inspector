@@ -8,7 +8,8 @@
 	var MobileUI = {
 		savedItems: [],
 		currentSavedIndex: 0,
-		textScale: 100, // percent, applies to the grid & cards
+		textScale: 100, // grid text size in percent
+		cardScale: 100, // same for the cards
 		MIN_SCALE: 70,
 		MAX_SCALE: 220,
 
@@ -144,6 +145,18 @@
 			}));
 		},
 
+		// Shrink stats that are wider than their card, instead of cutting them off.
+		// Not if larger text was asked for, then they scroll
+		fitCards: function($cards) {
+			var self = this;
+			($cards || $('div.overlay.popup, #mobile-saved-card-content')).find('.overlay-main').each(function() {
+				this.style.zoom = '';
+				if (self.cardScale > 100 || !this.clientWidth) return;
+				var ratio = this.clientWidth / this.scrollWidth;
+				if (ratio < 1) this.style.zoom = Math.max(0.6, Math.floor(ratio * 100) / 100);
+			});
+		},
+
 		// Close popups, then let PaneManager refresh & save the page state
 		closePanes: function($panes) {
 			$panes.each(function() {
@@ -238,6 +251,7 @@
 					var $rendered = $('<div class="saved-card-detail-view mobile-card-theme">' + cardHtml + '</div>');
 					$rendered.attachRefClickEvents();
 					$('#mobile-saved-card-content').empty().append($rendered);
+					setTimeout(function() { self.fitCards(); }, 0);
 				} else {
 					$('#mobile-saved-card-content').html('<div>' + activeItem.name + '</div>');
 				}
@@ -587,8 +601,10 @@
 			});
 
 			if (window.PaneManager && PaneManager.onUpdate) {
+				PaneManager.onResizePane = function($p) { self.fitCards($p); };
 				PaneManager.onUpdate(function() {
 					if (!self.isMobile()) return;
+					setTimeout(function() { self.fitCards(); }, 0);
 
 					$('div.overlay.popup').addClass('mobile-card-theme');
 
@@ -924,12 +940,19 @@
 
 			this.applyTextScale(savedScale);
 
+			var savedCardScale = null;
+			try {
+				savedCardScale = localStorage.getItem('dom6_mobile_card_scale');
+			} catch (e) {}
+			this.applyCardScale(savedCardScale || savedScale);
+
 			// Step button tap handler
 			$(document).on('click', '.scale-step-btn', function(e) {
 				e.preventDefault();
 				var scale = $(this).data('scale');
 				if (scale) {
 					self.applyTextScale(scale);
+					self.applyCardScale(scale);
 					self.renderColumnsModal();
 				}
 			});
@@ -941,6 +964,16 @@
 
 		clampScale: function(scale) {
 			return Math.max(this.MIN_SCALE, Math.min(this.MAX_SCALE, Math.round(scale)));
+		},
+
+		applyCardScale: function(newScale) {
+			if (!this.isMobile()) return;
+			this.cardScale = this.clampScale(parseInt(newScale, 10) || 100);
+			document.documentElement.style.setProperty('--card-scale', this.cardScale / 100);
+			try {
+				localStorage.setItem('dom6_mobile_card_scale', this.cardScale.toString());
+			} catch (e) {}
+			this.fitCards();
 		},
 
 		// focus (optional): {x, y} screen position that should stay put while the grid is resized
@@ -971,7 +1004,9 @@
 			var visible = $container.is(':visible');
 			var oldHeight = grid.getOptions().rowHeight;
 			var newHeight = this.rowHeightFor(scale);
-			var ratioX = grid._textScale ? scale / grid._textScale : 1;
+			// Smaller text still fills the width, so columns never go below their 100% size
+			var colScale = Math.max(1, scale / 100);
+			var ratioX = grid._colScale ? colScale / grid._colScale : 1;
 			var fx = 0, fy = 0, left = 0, top = 0;
 
 			if (visible) {
@@ -992,8 +1027,9 @@
 				grid.setOptions({ forceFitColumns: false });
 				grid.setColumns(cols);
 			}
-			if (grid._textScale) grid._textScale = scale;
+			if (grid._colScale) grid._colScale = colScale;
 			grid.resizeCanvas();
+			if (visible && grid._colScale) this.fillWidth($container, grid);
 
 			if (visible) {
 				viewport.scrollLeft = Math.max(0, left);
@@ -1003,13 +1039,19 @@
 
 		// ----------------------------------------------------------------------
 		// Pinch to zoom
-		// Zooming the whole page leaves parts of this fixed layout out of reach,
-		// so a pinch changes the content size instead.
+		// On the grid or a card this changes the size of its content.
+		// Anywhere else it is left to the browser, which zooms the page.
 		// ----------------------------------------------------------------------
 		setupPinchZoom: function() {
 			if (!this.isMobile()) return;
 			var self = this;
 			var pinch = null;
+
+			// Allow zooming the page. iOS always does, there the limits only
+			// stop it from zooming in on small inputs when they get focus
+			if (navigator.standalone === undefined) {
+				$('meta[name=viewport]').attr('content', 'width=device-width, initial-scale=1.0');
+			}
 
 			// If the page got zoomed regardless then leave pinching to the browser, to get back out
 			function pageIsZoomed() {
@@ -1019,10 +1061,10 @@
 				return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1;
 			}
 
-			// Safari: cancels the native page zoom
+			// Safari: cancels the native page zoom. (touchstart comes first)
 			$.each(['gesturestart', 'gesturechange'], function(_, type) {
 				document.addEventListener(type, function(e) {
-					if (!pageIsZoomed()) e.preventDefault();
+					if (pinch) e.preventDefault();
 				}, { passive: false });
 			});
 
@@ -1030,12 +1072,16 @@
 				if (e.touches.length !== 2 || PaneManager.isDragging || pageIsZoomed()) return;
 				var t = e.touches;
 				var $container = $(t[0].target).closest('.grid-container');
+				var onCard = $(t[0].target).closest('div.overlay.popup, #mobile-saved-modal').length > 0;
+				if (!onCard && !$container.length) return;
+				var startScale = onCard ? self.cardScale : self.textScale;
 				pinch = {
+					onCard: onCard,
 					distance: distance(t),
 					x: (t[0].clientX + t[1].clientX) / 2,
 					y: (t[0].clientY + t[1].clientY) / 2,
-					startScale: self.textScale,
-					scale: self.textScale,
+					startScale: startScale,
+					scale: startScale,
 					$layers: $container.find('.grid-canvas, .slick-header-columns')
 				};
 				// The grid is redrawn once at the end, until then it is only stretched
@@ -1051,12 +1097,12 @@
 
 				pinch.scale = self.clampScale(pinch.startScale * distance(e.touches) / pinch.distance);
 				var ratio = pinch.scale / pinch.startScale;
-				if (pinch.$layers.length) {
+				if (!pinch.onCard) {
 					pinch.$layers.each(function() {
 						this.style.transform = $(this).hasClass('grid-canvas') ? 'scale(' + ratio + ')' : 'scaleX(' + ratio + ')';
 					});
 				} else {
-					document.documentElement.style.setProperty('--mobile-scale', pinch.scale / 100);
+					document.documentElement.style.setProperty('--card-scale', pinch.scale / 100);
 				}
 				self.showScaleHint(pinch.scale);
 			}, { passive: false });
@@ -1066,7 +1112,10 @@
 				var done = pinch;
 				pinch = null;
 				done.$layers.css({ transform: '', transformOrigin: '' });
-				if (done.scale !== done.startScale) {
+				if (done.scale === done.startScale) return;
+				if (done.onCard) {
+					self.applyCardScale(done.scale);
+				} else {
 					self.applyTextScale(done.scale, { x: done.x, y: done.y });
 				}
 			}
@@ -1097,10 +1146,34 @@
 					self.fitColumnsToScreen();
 
 					// Fitted for normal text size. Larger text needs wider columns
-					grid._textScale = Math.min(100, self.textScale);
+					grid._colScale = 1;
 					self.scaleGrid($(this), grid, self.textScale);
+				} else if (grid && grid._colScale) {
+					self.fillWidth($(this), grid); // may have been rotated while hidden
 				}
 			});
+		},
+
+		// Keep the columns filling the page, also after its width changes.
+		// Columns that were deliberately made wider than the page are left alone
+		fillWidth: function($container, grid) {
+			var width = $container.find('.slick-viewport')[0].clientWidth;
+			if (!width) return;
+			var cols = grid.getColumns(), total = 0, i;
+			for (i = 0; i < cols.length; i++) total += cols[i].width;
+
+			var target = Math.floor(width * grid._colScale);
+			var wasFitted = grid._fitTarget && Math.abs(total - grid._fitTarget) < 12;
+			grid._fitTarget = target;
+			if (total === target || (!wasFitted && total >= width - 2)) return;
+
+			var left = target;
+			for (i = 0; i < cols.length; i++) {
+				cols[i].width = (i === cols.length - 1) ? Math.max(30, left) : Math.max(30, Math.floor(cols[i].width * target / total));
+				left -= cols[i].width;
+			}
+			grid.setOptions({ forceFitColumns: false });
+			grid.setColumns(cols);
 		},
 
 		// Reliable column sorting on mobile tap
@@ -1187,6 +1260,7 @@
 		},
 
 		setupResizeListener: function() {
+			var self = this;
 			$(window).on('resize orientationchange', function() {
 				// Trigger resize on SlickGrid if viewport changed
 				setTimeout(function() {
@@ -1195,8 +1269,10 @@
 							var grid = $(this).data('slickgrid');
 							if (grid && grid.resizeCanvas) {
 								grid.resizeCanvas();
+								if (grid._colScale) self.fillWidth($(this), grid);
 							}
 						});
+						self.fitCards();
 					}
 				}, 100);
 			});

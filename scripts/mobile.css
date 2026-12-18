@@ -2,9 +2,10 @@
    Dominions 6 Mod Inspector - Mobile Responsive Styles
    ========================================================================== */
 
-/* Content size (text size buttons & pinch zoom), set by mobile.js */
+/* Content size of the grid and cards (text size buttons & pinch zoom), set by mobile.js */
 :root {
 	--mobile-scale: 1;
+	--card-scale: 1;
 }
 
 /* --------------------------------------------------------------------------
@@ -19,8 +20,7 @@ html, body {
 /* Never wider than the screen, as the page itself does not scroll */
 .grid-container {
 	right: 0;
-	width: auto;
-	max-width: calc(600px * max(1, var(--mobile-scale)));
+	width: auto !important; /* the pages set their own width */
 }
 .grid-container .slick-cell,
 .grid-container .slick-header-column {
@@ -28,13 +28,12 @@ html, body {
 }
 .slick-viewport {
 	-webkit-overflow-scrolling: touch;
-	overscroll-behavior: contain;
 }
 
 div.overlay.popup {
-	width: calc(335px * var(--mobile-scale));
-	max-width: 96vw;
-	max-height: 92vh;
+	width: var(--pane-width, calc(335px * var(--card-scale) + 8px)); /* 8px = borders */
+	max-width: 98vw;
+	max-height: var(--pane-height, 92vh);
 	overflow: auto;
 	-webkit-overflow-scrolling: touch;
 	overscroll-behavior: contain;
@@ -42,8 +41,8 @@ div.overlay.popup {
 }
 div.overlay.popup > .mobile-popup-topbar,
 div.overlay.popup > .overlay-contents,
-div.overlay.popup > div {
-	zoom: var(--mobile-scale);
+div.overlay.popup > div:not(.pane-resize-bar) {
+	zoom: var(--card-scale);
 }
 .mobile-popup-topbar {
 	display: flex;
@@ -67,6 +66,28 @@ div.overlay.popup .overlay-header {
 div.overlay.popup.pane-dragging {
 	box-shadow: 0 0 0 3px #ffd700, 0 14px 36px rgba(0,0,0,0.6) !important;
 	opacity: 0.95;
+}
+
+/* Grip in the bottom right corner, stays there while the card scrolls */
+.pane-resize-bar {
+	position: sticky;
+	bottom: 0;
+	left: 0;
+	width: 100%;
+	height: 0;
+	z-index: 5;
+}
+.pane-resize-grip {
+	position: absolute;
+	right: 0;
+	bottom: 0;
+	width: 36px;
+	height: 36px;
+	touch-action: none;
+	-webkit-user-select: none;
+	user-select: none;
+	cursor: nwse-resize;
+	background: linear-gradient(135deg, transparent 66%, #ac8400 66%, #ac8400 72%, transparent 72%, transparent 79%, #ac8400 79%, #ac8400 85%, transparent 85%);
 }
 
 #mobile-scale-hint {
@@ -1240,7 +1261,7 @@ div.overlay.popup.pane-dragging {
 	/* Phones scale the text (below) rather than the whole card */
 	div.overlay.popup > .mobile-popup-topbar,
 	div.overlay.popup > .overlay-contents,
-	div.overlay.popup > div {
+	div.overlay.popup > div:not(.pane-resize-bar) {
 		zoom: 1;
 	}
 
@@ -1250,13 +1271,16 @@ div.overlay.popup.pane-dragging {
 		left: var(--pane-left, 10px) !important;
 		right: auto !important;
 		bottom: auto !important;
-		width: min(86vw, 350px) !important;
-		max-height: min(50vh, 420px) !important;
+		width: var(--pane-width, min(86vw, 350px)) !important;
+		max-height: var(--pane-height, min(50vh, 420px)) !important;
 		border: 2px solid #6b5849 !important;
 		border-radius: 12px !important;
 		box-shadow: 0 6px 24px rgba(0,0,0,0.8) !important;
 		padding: 8px !important;
 		animation: none !important;
+	}
+	div.overlay.popup:not(.mobile-floating) .pane-resize-bar {
+		display: none;
 	}
 	div.overlay.popup.mobile-floating::before {
 		display: none;
@@ -1375,9 +1399,9 @@ div.overlay.popup.pane-dragging {
 	   -------------------------------------------------------------------------- */
 	:root {
 		--mobile-grid-font: calc(13px * var(--mobile-scale));
-		--mobile-card-font: calc(13px * var(--mobile-scale));
-		--mobile-card-h2: calc(18px * var(--mobile-scale));
-		--mobile-card-h3: calc(15px * var(--mobile-scale));
+		--mobile-card-font: calc(13px * var(--card-scale));
+		--mobile-card-h2: calc(18px * var(--card-scale));
+		--mobile-card-h3: calc(15px * var(--card-scale));
 	}
 
 	.grid-container .slick-cell {
