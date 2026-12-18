@@ -2,7 +2,96 @@
    Dominions 6 Mod Inspector - Mobile Responsive Styles
    ========================================================================== */
 
-@media (max-width: 768px) {
+/* Content size (text size buttons & pinch zoom), set by mobile.js */
+:root {
+	--mobile-scale: 1;
+}
+
+/* --------------------------------------------------------------------------
+   All touch devices, including tablets (which otherwise use the desktop layout)
+   -------------------------------------------------------------------------- */
+html, body {
+	touch-action: pan-x pan-y pinch-zoom; /* no double tap zoom */
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+
+/* Never wider than the screen, as the page itself does not scroll */
+.grid-container {
+	right: 0;
+	width: auto;
+	max-width: calc(600px * max(1, var(--mobile-scale)));
+}
+.grid-container .slick-cell,
+.grid-container .slick-header-column {
+	font-size: calc(13px * var(--mobile-scale));
+}
+.slick-viewport {
+	-webkit-overflow-scrolling: touch;
+	overscroll-behavior: contain;
+}
+
+div.overlay.popup {
+	width: calc(335px * var(--mobile-scale));
+	max-width: 96vw;
+	max-height: 92vh;
+	overflow: auto;
+	-webkit-overflow-scrolling: touch;
+	overscroll-behavior: contain;
+	box-sizing: border-box;
+}
+div.overlay.popup > .mobile-popup-topbar,
+div.overlay.popup > .overlay-contents,
+div.overlay.popup > div {
+	zoom: var(--mobile-scale);
+}
+.mobile-popup-topbar {
+	display: flex;
+	gap: 6px;
+	padding: 4px;
+	background: #282f36;
+}
+.mobile-popup-top-btn {
+	padding: 5px 10px;
+	font-size: 13px;
+}
+
+/* Long press on the header moves the card */
+div.overlay.popup .overlay-header {
+	touch-action: none;
+	-webkit-touch-callout: none;
+	-webkit-user-select: none;
+	user-select: none;
+	cursor: move;
+}
+div.overlay.popup.pane-dragging {
+	box-shadow: 0 0 0 3px #ffd700, 0 14px 36px rgba(0,0,0,0.6) !important;
+	opacity: 0.95;
+}
+
+#mobile-scale-hint {
+	position: fixed;
+	top: 50%;
+	left: 50%;
+	transform: translate(-50%, -50%);
+	padding: 10px 18px;
+	border-radius: 20px;
+	background: rgba(0,0,0,0.75);
+	color: #ffd700;
+	font: bold 18px -apple-system, BlinkMacSystemFont, sans-serif;
+	z-index: 10100;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.2s ease;
+}
+#mobile-scale-hint.visible {
+	opacity: 1;
+}
+
+/* --------------------------------------------------------------------------
+   Phones. Keep this query in sync with PaneManager.isSheetLayout
+   -------------------------------------------------------------------------- */
+@media (max-width: 768px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
 	html, body {
 		width: 100vw;
 		max-width: 100%;
@@ -73,7 +162,7 @@
 		border-radius: 6px;
 		color: #ffffff;
 		padding: 0 8px;
-		font-size: 14px;
+		font-size: 16px; /* Prevents iOS auto-zoom */
 		box-sizing: border-box;
 		-webkit-appearance: none;
 	}
@@ -1005,8 +1094,9 @@
 		left: 0 !important;
 		right: 0 !important;
 		bottom: 52px !important;
-		width: 100vw !important;
-		max-width: 100% !important;
+		width: auto !important;
+		max-width: none !important;
+		border-left: none !important;
 		z-index: 1 !important;
 		background-color: #1a1613 !important;
 		overflow: hidden !important;
@@ -1016,7 +1106,7 @@
 		overflow-x: auto !important;
 		overflow-y: auto !important;
 		-webkit-overflow-scrolling: touch !important;
-		touch-action: pan-x pan-y !important;
+		touch-action: pan-x pan-y pinch-zoom !important;
 	}
 	.slick-viewport::-webkit-scrollbar {
 		width: 6px;
@@ -1042,7 +1132,7 @@
 		border-top: none !important;
 		border-left: none !important;
 		border-right: none !important;
-		touch-action: pan-x !important;
+		touch-action: pan-x pinch-zoom !important;
 	}
 	.slick-header-column,
 	.slick-header-column.ui-state-default {
@@ -1067,7 +1157,7 @@
 	}
 	.slick-header-column .slick-column-name {
 		color: #ffd700 !important;
-		font-size: 13px !important;
+		font-size: inherit !important;
 		font-weight: bold !important;
 	}
 
@@ -1103,7 +1193,6 @@
 		max-height: 88vh !important;
 		height: auto !important;
 		border-radius: 18px 18px 0 0 !important;
-		z-index: 10060 !important;
 		background: #1e1915 !important;
 		color: #f0ece1 !important;
 		border: 2px solid #5a4b3e !important;
@@ -1112,7 +1201,7 @@
 		overflow-y: auto !important;
 		overflow-x: auto !important;
 		-webkit-overflow-scrolling: touch !important;
-		touch-action: pan-y pinch-zoom !important;
+		touch-action: pan-x pan-y pinch-zoom !important;
 		overscroll-behavior: contain !important;
 		padding: 16px 14px 60px 14px !important;
 		margin: 0 !important;
@@ -1144,6 +1233,45 @@
 		to { transform: translateY(0); }
 	}
 
+	div.overlay.popup:not(.mobile-floating) {
+		z-index: 10060 !important;
+	}
+
+	/* Phones scale the text (below) rather than the whole card */
+	div.overlay.popup > .mobile-popup-topbar,
+	div.overlay.popup > .overlay-contents,
+	div.overlay.popup > div {
+		zoom: 1;
+	}
+
+	/* A sheet that was detached by dragging its header: floats over the grid */
+	div.overlay.popup.mobile-floating {
+		top: var(--pane-top, 60px) !important;
+		left: var(--pane-left, 10px) !important;
+		right: auto !important;
+		bottom: auto !important;
+		width: min(86vw, 350px) !important;
+		max-height: min(50vh, 420px) !important;
+		border: 2px solid #6b5849 !important;
+		border-radius: 12px !important;
+		box-shadow: 0 6px 24px rgba(0,0,0,0.8) !important;
+		padding: 8px !important;
+		animation: none !important;
+	}
+	div.overlay.popup.mobile-floating::before {
+		display: none;
+	}
+	div.overlay.popup.mobile-floating .mobile-popup-topbar {
+		margin-bottom: 6px !important;
+		padding-bottom: 6px !important;
+	}
+	div.overlay.popup.mobile-floating .mobile-popup-top-btn {
+		padding: 6px 8px !important;
+	}
+	div.overlay.popup .mobile-popup-top-btn[style*="none"] {
+		display: none !important;
+	}
+
 	/* Top grab handle indicator */
 	div.overlay.popup::before {
 		content: '';
@@ -1163,6 +1291,8 @@
 	/* Top Action Bar for Detail Popup (Save & Close) */
 	div.overlay.popup .mobile-popup-topbar {
 		display: flex !important;
+		background: transparent;
+		padding: 0;
 		gap: 8px !important;
 		margin-bottom: 12px !important;
 		padding-bottom: 10px !important;
@@ -1244,46 +1374,10 @@
 	   5d. Content Text Size Scaling (Grid & Detail Cards)
 	   -------------------------------------------------------------------------- */
 	:root {
-		--mobile-grid-font: 13px;
-		--mobile-grid-row-height: 26px;
-		--mobile-card-font: 13px;
-		--mobile-card-h2: 18px;
-		--mobile-card-h3: 15px;
-	}
-	body.mobile-scale-80 {
-		--mobile-grid-font: 11px;
-		--mobile-grid-row-height: 22px;
-		--mobile-card-font: 11px;
-		--mobile-card-h2: 15px;
-		--mobile-card-h3: 13px;
-	}
-	body.mobile-scale-100 {
-		--mobile-grid-font: 13px;
-		--mobile-grid-row-height: 26px;
-		--mobile-card-font: 13px;
-		--mobile-card-h2: 18px;
-		--mobile-card-h3: 15px;
-	}
-	body.mobile-scale-120 {
-		--mobile-grid-font: 15.5px;
-		--mobile-grid-row-height: 32px;
-		--mobile-card-font: 15.5px;
-		--mobile-card-h2: 21px;
-		--mobile-card-h3: 18px;
-	}
-	body.mobile-scale-140 {
-		--mobile-grid-font: 18px;
-		--mobile-grid-row-height: 38px;
-		--mobile-card-font: 18px;
-		--mobile-card-h2: 24px;
-		--mobile-card-h3: 20px;
-	}
-	body.mobile-scale-160 {
-		--mobile-grid-font: 21px;
-		--mobile-grid-row-height: 44px;
-		--mobile-card-font: 21px;
-		--mobile-card-h2: 27px;
-		--mobile-card-h3: 23px;
+		--mobile-grid-font: calc(13px * var(--mobile-scale));
+		--mobile-card-font: calc(13px * var(--mobile-scale));
+		--mobile-card-h2: calc(18px * var(--mobile-scale));
+		--mobile-card-h3: calc(15px * var(--mobile-scale));
 	}
 
 	.grid-container .slick-cell {

@@ -8,6 +8,9 @@
 	var MobileUI = {
 		savedItems: [],
 		currentSavedIndex: 0,
+		textScale: 100, // percent, applies to the grid & cards
+		MIN_SCALE: 70,
+		MAX_SCALE: 220,
 
 		isMobile: function() {
 			return !!window.isMobileDevice;
@@ -25,6 +28,7 @@
 			this.setupMobileHeaderSorting();
 			this.setupColumnsManager();
 			this.setupTextScale();
+			this.setupPinchZoom();
 			this.setupSavedManager();
 			this.setupResizeListener();
 			this.syncInitialTab();
@@ -133,13 +137,29 @@
 			});
 		},
 
+		// Popups shown as bottom sheets (i.e. not detached by dragging), topmost last
+		getSheets: function() {
+			return $($('div.overlay.popup:not(.mobile-floating)').get().sort(function(a, b) {
+				return (parseInt(a.style.zIndex, 10) || 0) - (parseInt(b.style.zIndex, 10) || 0);
+			}));
+		},
+
+		// Close popups, then let PaneManager refresh & save the page state
+		closePanes: function($panes) {
+			$panes.each(function() {
+				$(this).find('.overlay-pin').first().triggerHandler('click');
+				$(this).remove();
+			});
+			PaneManager.update();
+		},
+
 		injectSaveButtonsToPopup: function($popup) {
 			if (!this.isMobile() || !$popup.length) return;
 			var ref = $popup.find('input.refhere').val();
 			if (!ref) return;
 
 			var isSaved = this.isItemSaved(ref);
-			var hasPrevious = $popup.prevAll('div.overlay.popup').length > 0;
+			var hasPrevious = this.getSheets().length > 1;
 
 			var $topBar = $popup.find('.mobile-popup-topbar');
 			if (!$topBar.length) {
@@ -154,7 +174,7 @@
 			}
 
 			// Update Back button visibility based on navigation stack depth
-			$topBar.find('.back-action').toggle(hasPrevious);
+			$topBar.find('.back-action').toggle(hasPrevious && PaneManager.isSheetLayout() && !$popup.hasClass('mobile-floating'));
 
 			// Update Save button label & state
 			var $saveBtn = $topBar.find('.save-action');
@@ -503,6 +523,7 @@
 		},
 
 		setupBackdrop: function() {
+			var self = this;
 			$('#mobile-backdrop').on('click', function() {
 				// If saved items modal is open, close it
 				if ($('body').hasClass('mobile-saved-open')) {
@@ -521,7 +542,7 @@
 
 				// If detail modal is open, close popups
 				if ($('body').hasClass('mobile-modal-open')) {
-					$('div.overlay.popup').remove();
+					self.closePanes(self.getSheets());
 					$('body').removeClass('mobile-modal-open');
 				}
 			});
@@ -540,15 +561,7 @@
 				e.preventDefault();
 				e.stopPropagation();
 				var $curr = $(this).closest('div.overlay.popup');
-				$curr.remove();
-				var $remaining = $('div.overlay.popup');
-				if ($remaining.length > 0) {
-					var $prev = $remaining.last();
-					$prev.show();
-					self.injectSaveButtonsToPopup($prev);
-				} else {
-					$('body').removeClass('mobile-modal-open');
-				}
+				self.closePanes($curr);
 			});
 
 			// Delegated Save Action
@@ -567,32 +580,38 @@
 			$(document).on('click', '.mobile-popup-top-btn.close-action', function(e) {
 				e.preventDefault();
 				e.stopPropagation();
-				$('div.overlay.popup').remove();
-				$('body').removeClass('mobile-modal-open');
+				var $curr = $(this).closest('div.overlay.popup');
+				// A detached card (or any card on a tablet) closes on its own, a sheet closes the whole stack
+				var isSheet = PaneManager.isSheetLayout() && !$curr.hasClass('mobile-floating');
+				self.closePanes(isSheet ? self.getSheets() : $curr);
 			});
 
 			if (window.PaneManager && PaneManager.onUpdate) {
 				PaneManager.onUpdate(function() {
 					if (!self.isMobile()) return;
 
-					var $popups = $('div.overlay.popup');
-					if ($popups.length > 0) {
-						$('body').addClass('mobile-modal-open');
+					$('div.overlay.popup').addClass('mobile-card-theme');
 
-						// Hide underlying popups in stack so only top panel is visible
-						if ($popups.length > 1) {
-							$popups.slice(0, -1).hide();
-						}
-						var $active = $popups.last();
-						$active.show();
-
-						// Apply mobile styling theme
-						$active.addClass('mobile-card-theme');
-
-						// Inject / refresh navigation and save buttons on the active popup
-						self.injectSaveButtonsToPopup($active);
-					} else {
+					// Tablets: all panes stay visible, as on the desktop
+					if (!PaneManager.isSheetLayout()) {
 						$('body').removeClass('mobile-modal-open');
+						$('div.overlay.popup').show().each(function() {
+							self.injectSaveButtonsToPopup($(this));
+						});
+						return;
+					}
+
+					// Phones: detached cards stay visible..
+					$('div.overlay.popup.mobile-floating').show().each(function() {
+						self.injectSaveButtonsToPopup($(this));
+					});
+
+					// ..and only the top sheet of the stack is shown
+					var $sheets = self.getSheets();
+					$('body').toggleClass('mobile-modal-open', $sheets.length > 0);
+					if ($sheets.length > 0) {
+						$sheets.slice(0, -1).hide();
+						self.injectSaveButtonsToPopup($sheets.last().show());
 					}
 				});
 			}
@@ -619,7 +638,7 @@
 		},
 
 		calculateAutoFitWidth: function(col, dataView) {
-			var $testSpan = $('<span style="position:absolute;visibility:hidden;white-space:nowrap;font-size:13px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:0 6px;"></span>').appendTo('body');
+			var $testSpan = $('<span style="position:absolute;visibility:hidden;white-space:nowrap;font-size:' + (13 * this.textScale / 100) + 'px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:0 6px;"></span>').appendTo('body');
 			$testSpan.text(col.name || col.id);
 			var maxW = $testSpan.outerWidth() + 24; // header width + sort indicator/padding
 
@@ -648,7 +667,7 @@
 				}
 			}
 			$testSpan.remove();
-			return Math.min(Math.max(maxW, 40), 360);
+			return Math.min(Math.max(maxW, 40), Math.round(360 * Math.max(1, this.textScale / 100)));
 		},
 
 		fitColumnsToScreen: function() {
@@ -729,12 +748,8 @@
 
 			$('#mobile-columns-list').html(html);
 
-			var currentScale = '100';
-			try {
-				currentScale = localStorage.getItem('dom6_mobile_text_scale') || '100';
-			} catch (e) {}
 			$('.scale-step-btn').removeClass('active');
-			$('.scale-step-btn[data-scale="' + currentScale + '"]').addClass('active');
+			$('.scale-step-btn[data-scale="' + this.textScale + '"]').addClass('active');
 		},
 
 		setupColumnsManager: function() {
@@ -770,7 +785,9 @@
 					var mId = masterCols[i].id;
 					if (mId === colId) {
 						if (checked) {
-							newCols.push($.extend({}, masterCols[i]));
+							var restored = $.extend({}, masterCols[i]);
+							restored.width = Math.round((restored.width || 100) * Math.max(1, self.textScale / 100));
+							newCols.push(restored);
 						}
 					} else {
 						for (var j = 0; j < currentCols.length; j++) {
@@ -905,24 +922,35 @@
 				savedScale = localStorage.getItem('dom6_mobile_text_scale') || '100';
 			} catch (e) {}
 
-			this.applyTextScale(savedScale, false);
+			this.applyTextScale(savedScale);
 
 			// Step button tap handler
 			$(document).on('click', '.scale-step-btn', function(e) {
 				e.preventDefault();
 				var scale = $(this).data('scale');
 				if (scale) {
-					self.applyTextScale(scale.toString(), true);
+					self.applyTextScale(scale);
+					self.renderColumnsModal();
 				}
 			});
 		},
 
-		applyTextScale: function(scaleStr, refit) {
+		rowHeightFor: function(scale) {
+			return Math.round(26 * scale / 100);
+		},
+
+		clampScale: function(scale) {
+			return Math.max(this.MIN_SCALE, Math.min(this.MAX_SCALE, Math.round(scale)));
+		},
+
+		// focus (optional): {x, y} screen position that should stay put while the grid is resized
+		applyTextScale: function(newScale, focus) {
 			if (!this.isMobile()) return;
 
-			var scale = parseInt(scaleStr, 10) || 100;
-			$('body').removeClass('mobile-scale-80 mobile-scale-90 mobile-scale-100 mobile-scale-110 mobile-scale-115 mobile-scale-120 mobile-scale-130 mobile-scale-140 mobile-scale-145 mobile-scale-160')
-					 .addClass('mobile-scale-' + scale);
+			var self = this;
+			var scale = this.clampScale(parseInt(newScale, 10) || 100);
+			this.textScale = scale;
+			document.documentElement.style.setProperty('--mobile-scale', scale / 100);
 
 			try {
 				localStorage.setItem('dom6_mobile_text_scale', scale.toString());
@@ -931,30 +959,127 @@
 			$('.scale-step-btn').removeClass('active');
 			$('.scale-step-btn[data-scale="' + scale + '"]').addClass('active');
 
-			// Exact matching row heights with CSS variables
-			var scaleHeights = {
-				80: 22,
-				100: 26,
-				120: 32,
-				140: 38,
-				160: 44
-			};
-			var newRowHeight = scaleHeights[scale] || Math.round(26 * (scale / 100));
-
-			// Update all page grids directly via .grid-container
 			$('.grid-container').each(function() {
 				var grid = $(this).data('slickgrid');
-				if (grid && grid.setOptions) {
-					grid.setOptions({ rowHeight: newRowHeight, headerRowHeight: newRowHeight });
-					grid.resizeCanvas();
-					grid.invalidateAllRows();
-					grid.render();
+				if (grid && grid.setOptions) self.scaleGrid($(this), grid, scale, focus);
+			});
+		},
+
+		// Rows and columns grow together, so larger text is scrolled to instead of being cut off
+		scaleGrid: function($container, grid, scale, focus) {
+			var viewport = $container.find('.slick-viewport')[0];
+			var visible = $container.is(':visible');
+			var oldHeight = grid.getOptions().rowHeight;
+			var newHeight = this.rowHeightFor(scale);
+			var ratioX = grid._textScale ? scale / grid._textScale : 1;
+			var fx = 0, fy = 0, left = 0, top = 0;
+
+			if (visible) {
+				var rect = viewport.getBoundingClientRect();
+				fx = focus ? focus.x - rect.left : 0;
+				fy = focus ? focus.y - rect.top : 0;
+				left = (viewport.scrollLeft + fx) * ratioX - fx;
+				top = (viewport.scrollTop + fy) * (newHeight / oldHeight) - fy;
+			}
+
+			grid.setOptions({ rowHeight: newHeight, headerRowHeight: newHeight });
+
+			if (ratioX !== 1) {
+				var cols = grid.getColumns();
+				for (var i = 0; i < cols.length; i++) {
+					cols[i].width = Math.max(28, Math.round((cols[i].width || 100) * ratioX));
 				}
+				grid.setOptions({ forceFitColumns: false });
+				grid.setColumns(cols);
+			}
+			if (grid._textScale) grid._textScale = scale;
+			grid.resizeCanvas();
+
+			if (visible) {
+				viewport.scrollLeft = Math.max(0, left);
+				viewport.scrollTop = Math.max(0, top);
+			}
+		},
+
+		// ----------------------------------------------------------------------
+		// Pinch to zoom
+		// Zooming the whole page leaves parts of this fixed layout out of reach,
+		// so a pinch changes the content size instead.
+		// ----------------------------------------------------------------------
+		setupPinchZoom: function() {
+			if (!this.isMobile()) return;
+			var self = this;
+			var pinch = null;
+
+			// If the page got zoomed regardless then leave pinching to the browser, to get back out
+			function pageIsZoomed() {
+				return !!window.visualViewport && window.visualViewport.scale > 1.01;
+			}
+			function distance(t) {
+				return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1;
+			}
+
+			// Safari: cancels the native page zoom
+			$.each(['gesturestart', 'gesturechange'], function(_, type) {
+				document.addEventListener(type, function(e) {
+					if (!pageIsZoomed()) e.preventDefault();
+				}, { passive: false });
 			});
 
-			if (refit) {
-				this.fitColumnsToScreen();
+			document.addEventListener('touchstart', function(e) {
+				if (e.touches.length !== 2 || PaneManager.isDragging || pageIsZoomed()) return;
+				var t = e.touches;
+				var $container = $(t[0].target).closest('.grid-container');
+				pinch = {
+					distance: distance(t),
+					x: (t[0].clientX + t[1].clientX) / 2,
+					y: (t[0].clientY + t[1].clientY) / 2,
+					startScale: self.textScale,
+					scale: self.textScale,
+					$layers: $container.find('.grid-canvas, .slick-header-columns')
+				};
+				// The grid is redrawn once at the end, until then it is only stretched
+				pinch.$layers.each(function() {
+					var r = this.getBoundingClientRect();
+					this.style.transformOrigin = (pinch.x - r.left) + 'px ' + (pinch.y - r.top) + 'px';
+				});
+			}, { passive: true });
+
+			document.addEventListener('touchmove', function(e) {
+				if (!pinch || e.touches.length < 2) return;
+				if (e.cancelable) e.preventDefault();
+
+				pinch.scale = self.clampScale(pinch.startScale * distance(e.touches) / pinch.distance);
+				var ratio = pinch.scale / pinch.startScale;
+				if (pinch.$layers.length) {
+					pinch.$layers.each(function() {
+						this.style.transform = $(this).hasClass('grid-canvas') ? 'scale(' + ratio + ')' : 'scaleX(' + ratio + ')';
+					});
+				} else {
+					document.documentElement.style.setProperty('--mobile-scale', pinch.scale / 100);
+				}
+				self.showScaleHint(pinch.scale);
+			}, { passive: false });
+
+			function endPinch(e) {
+				if (!pinch || e.touches.length >= 2) return;
+				var done = pinch;
+				pinch = null;
+				done.$layers.css({ transform: '', transformOrigin: '' });
+				if (done.scale !== done.startScale) {
+					self.applyTextScale(done.scale, { x: done.x, y: done.y });
+				}
 			}
+			document.addEventListener('touchend', endPinch, { passive: true });
+			document.addEventListener('touchcancel', endPinch, { passive: true });
+		},
+
+		showScaleHint: function(scale) {
+			var $hint = $('#mobile-scale-hint');
+			if (!$hint.length) $hint = $('<div id="mobile-scale-hint"></div>').appendTo('body');
+			$hint.text(scale + '%').addClass('visible');
+			clearTimeout(this.scaleHintTimer);
+			this.scaleHintTimer = setTimeout(function() { $hint.removeClass('visible'); }, 700);
 		},
 
 		// Adjust column widths on mobile by default to fit screen
@@ -962,21 +1087,18 @@
 			if (!this.isMobile()) return;
 
 			var self = this;
-			var savedScale = '100';
-			try {
-				savedScale = localStorage.getItem('dom6_mobile_text_scale') || '100';
-			} catch (e) {}
-			var scale = parseInt(savedScale, 10) || 100;
-			var scaleHeights = { 80: 22, 100: 26, 120: 32, 140: 38, 160: 44 };
-			var expectedRowHeight = scaleHeights[scale] || Math.round(26 * (scale / 100));
-
 			$('.grid-container:visible').each(function() {
 				var grid = $(this).data('slickgrid');
 				if (grid && grid.getColumns && !$(this).data('mobileColsAdjusted')) {
-					grid.setOptions({ forceFitColumns: false, rowHeight: expectedRowHeight, headerRowHeight: expectedRowHeight });
+					var height = self.rowHeightFor(self.textScale);
+					grid.setOptions({ forceFitColumns: false, rowHeight: height, headerRowHeight: height });
 					self.ensureInitialColumnsSaved(grid);
 					$(this).data('mobileColsAdjusted', true);
 					self.fitColumnsToScreen();
+
+					// Fitted for normal text size. Larger text needs wider columns
+					grid._textScale = Math.min(100, self.textScale);
+					self.scaleGrid($(this), grid, self.textScale);
 				}
 			});
 		},

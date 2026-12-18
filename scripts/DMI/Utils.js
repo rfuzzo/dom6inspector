@@ -573,10 +573,10 @@ function serializeState(ignoreMods) {
 		// for (var i=0, m; m=_pqs.params('mod')[i]; i++)
 		// 	args.push( 'mod='+m );
 		for (var i=0, m; m=DMI.loaded_mod_files[i]; i++)
-			args.push( 'mod='+m );
+			args.push( 'mod='+encodeURIComponent(m) );
 
 		for (var i=0, m; m=DMI.loaded_local_mod_files[i]; i++)
-			args.push( 'localmod='+m );
+			args.push( 'localmod='+encodeURIComponent(m) );
 	}
 
 	if (s= $('div.page').filter(':visible').attr('id'))

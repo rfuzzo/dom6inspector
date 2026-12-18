@@ -101,6 +101,11 @@ DMI.continueLoading = function() {
 		g_data = null; //oops
 
 		DMI.initGrids(); //back to main.js
+		ActiveMods.remember();
+
+		//say so if a mod could not be restored, rather than silently showing unmodded data
+		for (var i=0; i<missingMods.length; i++)
+			Utils.error('Local mod not found: '+$('<i>').text(missingMods[i]).html()+'. Please load it again.');
 		return;
 
 	case 'Init mobile interface':
@@ -139,30 +144,89 @@ function loadModList( g_data ) {
 }
 
 
-//mod selection screen
+//names of local mods that were requested but are no longer stored
+var missingMods = [];
+
+//reads stored copies of local mods
 function loadLocalMods( g_data ) {
-	g_data.server_mods_to_load = (new ParsedQueryString()).params("mod");
-	g_data.local_mods_to_load = (new ParsedQueryString()).params("localmod");
+	var requested = ActiveMods.requested();
+	g_data.server_mods_to_load = requested.server;
 
-	//load local_mods
-	for (var i=0, mn; modname= g_data.local_mods_to_load[i]; i++) {
-		var mod = LocalDataStore.get(modname);
-		if (mod) {
-			g_data.local_data[modname] = mod;
-
-			//remove duplicate (server version)
-			if (Utils.inArray(modname, g_data.server_mods_to_load))
-				Utils.weedArray(modname, g_data.server_mods_to_load);
-		} else {
-			g_data.local_mods_to_load.splice(i,1);
-			i--;
-
-			Utils.error('Local mod not found: '+modname);
+	//keeps load order
+	(function next(i) {
+		if (i >= requested.local.length) {
+			DMI.continueLoading();
+			return;
 		}
-	}
-	DMI.continueLoading();
+		var modname = requested.local[i];
+		ModStore.get(modname, function(mod) {
+			if (mod) {
+				g_data.local_data[modname] = mod;
+				g_data.local_mods_to_load.push(modname);
+
+				//remove duplicate (server version)
+				if (Utils.inArray(modname, g_data.server_mods_to_load))
+					Utils.weedArray(modname, g_data.server_mods_to_load);
+			}
+			else
+				missingMods.push(modname);
+			next(i+1);
+		});
+	})(0);
 }
 
+//remembers which mods are loaded, so that they survive the page being reloaded.
+//(iPadOS / iOS silently discard background tabs and reload them when you return)
+var ActiveMods = {
+	KEY: 'dom6_active_mods',
+
+	//mods named in the url, or else the last ones used
+	requested: function() {
+		var pqs = new ParsedQueryString();
+		var mods = { server: pqs.params('mod'), local: pqs.params('localmod') };
+
+		//a url that describes a page state without mods is meant to have none
+		var explicit = mods.server.length || mods.local.length || pqs.param('page')
+			|| pqs.param('selectmods') || pqs.param('ignoremods');
+		if (explicit) return mods;
+
+		try {
+			var saved = JSON.parse(localStorage.getItem(ActiveMods.KEY));
+			if (saved && $.isArray(saved.server) && $.isArray(saved.local))
+				return { server: saved.server, local: saved.local };
+		} catch(e) { console.log(e); }
+		return mods;
+	},
+
+	//call once loaded
+	remember: function() {
+		if (DMI.Options['Ignore mods']) return;
+
+		var pqs = new ParsedQueryString();
+		var wasSelecting = !!pqs.param('selectmods');
+		var server = DMI.loaded_mod_files, local = DMI.loaded_local_mod_files;
+
+		//don't forget the mods because of visiting a link without any
+		if (wasSelecting || server.length || local.length) {
+			try {
+				localStorage.setItem(ActiveMods.KEY, JSON.stringify({ server: server, local: local }));
+			} catch(e) { console.log(e); }
+		}
+
+		//put the mods in the url, and drop 'selectmods' as reloading would ask to choose again.
+		//the rest of the page state is in the cookie by now (see Utils.loadState)
+		var keep = /^(loadEvents|customjs|session)=/;
+		var args = $.grep(location.search.substr(1).split('&'), function(arg) {
+			return wasSelecting ? keep.test(arg) : (arg && !/^(mod|localmod)=/.test(arg));
+		});
+		$.each(server, function(_, m) { args.push('mod='+encodeURIComponent(m)); });
+		$.each(local, function(_, m) { args.push('localmod='+encodeURIComponent(m)); });
+
+		try {
+			history.replaceState(null, '', location.pathname + (args.length ? '?'+args.join('&') : '') + location.hash);
+		} catch(e) { console.log(e); }
+	}
+}
 
 
 //mod selection screen
@@ -323,6 +387,74 @@ function selectMods( g_data ) {
 }
 
 
+//stores the text of local mods. uses IndexedDB, as large mods do not fit in localStorage (~5MB)
+var ModStore = {
+	TIMEOUT: 5000,
+
+	//callback(objectstore), or callback(null) if unavailable
+	_open: function(mode, callback) {
+		var finished = false;
+		function finish(store) {
+			if (finished) return;
+			finished = true;
+			window.clearTimeout(h_timeout);
+			callback(store);
+		}
+		var h_timeout = window.setTimeout(function(){ finish(null); }, ModStore.TIMEOUT);
+
+		try {
+			var req = window.indexedDB.open('dom6inspector', 1);
+			req.onupgradeneeded = function() { req.result.createObjectStore('mods'); };
+			req.onerror = req.onblocked = function() { finish(null); };
+			req.onsuccess = function() {
+				var db = req.result;
+				if (finished) { db.close(); return; }
+				try {
+					var tx = db.transaction('mods', mode);
+					finish(tx.objectStore('mods'));
+				}
+				catch(e) { console.log(e); finish(null); }
+				db.close(); //takes effect after the transaction
+			};
+		}
+		catch(e) { console.log(e); finish(null); }
+	},
+
+	//callback(text or null)
+	get: function(key, callback) {
+		function fallback() {
+			var mod = null;
+			try { mod = LocalDataStore.get(key); } catch(e) { console.log(e); }
+			callback(mod || null);
+		}
+		ModStore._open('readonly', function(store) {
+			if (!store) return fallback();
+			var req = store.get(key);
+			req.onsuccess = function() {
+				if (req.result) callback(req.result);
+				else fallback(); //stored by an older version?
+			};
+			req.onerror = fallback;
+		});
+	},
+
+	//callback() when stored (or failed)
+	set: function(key, value, callback) {
+		if (!value) return callback();
+		function fallback() {
+			try { LocalDataStore.set(key, value); } catch(e) { console.log(e); }
+			callback();
+		}
+		ModStore._open('readwrite', function(store) {
+			if (!store) return fallback();
+			store.transaction.oncomplete = function() { callback(); };
+			store.transaction.onabort = fallback;
+			try { store.put(value, key); }
+			catch(e) { console.log(e); store.transaction.abort(); }
+		});
+	}
+}
+
 var LocalDataStore = {
 	is_supported: function() {
 		return typeof(localStorage) != 'undefined';
@@ -405,9 +537,6 @@ function finaliseModSelection( g_data ) {
 		//remove duplicate (server version)
 		if (Utils.inArray(modname, g_data.server_mods_to_load))
 			Utils.weedArray(modname, g_data.server_mods_to_load);
-
-		//save local data
-		LocalDataStore.set(modname, g_data.upload_data[modname]);
 	}
 
 	//remove duplicate mods (server)
@@ -424,7 +553,19 @@ function finaliseModSelection( g_data ) {
 		g_data.upload_mods_to_load = [];
 	}
 
-	DMI.continueLoading();
+	//ask the browser not to evict the stored mods
+	if (g_data.upload_mods_to_load.length && navigator.storage && navigator.storage.persist)
+		navigator.storage.persist().then(null, function(){});
+
+	//save uploaded mods
+	(function next(i) {
+		if (i >= g_data.upload_mods_to_load.length) {
+			DMI.continueLoading();
+			return;
+		}
+		var modname = g_data.upload_mods_to_load[i];
+		ModStore.set(modname, g_data.upload_data[modname], function(){ next(i+1); });
+	})(0);
 }
 
 //load data

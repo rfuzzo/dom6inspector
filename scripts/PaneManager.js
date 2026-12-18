@@ -137,6 +137,9 @@ function triggerCallbacks() {
 		fn();
 }
 
+//call after changing panes from outside
+PM.update = triggerCallbacks;
+
 //register callback to be called on changes (move/open/focus pane)
 PM.onUpdate = function(fn){ 
 	_callbacks.push(fn);
@@ -164,9 +167,10 @@ PM.openPane = function(ref, position) {
 	//create dom element
 	var $p = $('<div class="overlay popup">'+html+'</div>').css('zIndex', ++maxZIndex);
 	
-	var isMobile = !!window.isMobileDevice;
+	//phones show popups as bottom sheets. tablets use floating panes like the desktop
+	var isMobile = PM.isSheetLayout();
 
-	//explicit position (desktop only)
+	//explicit position (floating panes only)
 	if (!isMobile) {
 		if (position) {
 			if (position.top < 0) {
@@ -222,6 +226,9 @@ PM.openPane = function(ref, position) {
 		});
 	}
 	
+	if (window.isMobileDevice)
+		attachTouchMove($p);
+
 	//close button events
 	$p.find('.overlay-pin').show().click(function(e) {
 		if ($p.is($lastPane)) $lastPane = null;
@@ -247,6 +254,128 @@ PM.openPane = function(ref, position) {
 // }
 
 ////////////////////////////////////////////////////////////
+// touch: long press on the header, then drag to move the pane
+////////////////////////////////////////////////////////////
+
+var LONG_PRESS_MS = 350;
+var LONG_PRESS_TOLERANCE = 10; //px of finger jitter allowed while pressing
+var EDGE = 60; //px of the pane that must stay reachable at the screen edges
+
+//true while a pane is being moved by touch
+PM.isDragging = false;
+
+//phone layout? (must match the media query in mobile.css)
+PM.isSheetLayout = function() {
+	return !!window.isMobileDevice && !!window.matchMedia
+		&& window.matchMedia('(max-width: 768px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches;
+}
+
+function barHeight(id) {
+	var el = document.getElementById(id);
+	return el ? el.getBoundingClientRect().height : 0;
+}
+
+//position a pane, keeping its header within reach
+PM.movePane = function($p, left, top) {
+	var w = $p.outerWidth();
+	var minTop = barHeight('mobile-topbar');
+	var maxTop = window.innerHeight - barHeight('mobile-bottombar') - EDGE;
+
+	left = Math.round(Math.max(EDGE - w, Math.min(left, window.innerWidth - EDGE)));
+	top = Math.round(Math.max(minTop, Math.min(top, maxTop)));
+
+	//custom properties are for the phone stylesheet, which overrides plain inline positions
+	$p[0].style.setProperty('--pane-left', left+'px');
+	$p[0].style.setProperty('--pane-top', top+'px');
+	$p.css({ left: left, top: top, right: 'auto' }).data('moved', true);
+}
+
+//phones: turn a bottom sheet into a small pane that floats over the grid
+PM.floatPane = function($p) {
+	$p.addClass('mobile-floating');
+}
+
+function attachTouchMove($p) {
+	var pane = $p[0];
+	var timer = null, startX, startY, grabX, grabY, dragging = false;
+
+	function cancelPress() {
+		window.clearTimeout(timer);
+		timer = null;
+	}
+
+	function beginDrag(header) {
+		timer = null;
+		if (!$.contains(document.documentElement, pane)) return;
+
+		//remember where in the header the finger is (the pane may change size below)
+		var before = header.getBoundingClientRect();
+		var fracX = (startX - before.left) / (before.width || 1);
+		var offY = startY - before.top;
+
+		dragging = PM.isDragging = true;
+		if ($p.is($lastPane)) $lastPane = null;
+		if (PM.isSheetLayout()) PM.floatPane($p);
+		$p.addClass('pane-dragging').css('zIndex', ++maxZIndex);
+
+		var rect = pane.getBoundingClientRect(), after = header.getBoundingClientRect();
+		grabX = (after.left - rect.left) + fracX * after.width;
+		grabY = (after.top - rect.top) + Math.min(offY, after.height);
+		PM.movePane($p, startX - grabX, startY - grabY);
+
+		triggerCallbacks();
+	}
+
+	function endDrag(e) {
+		cancelPress();
+		if (!dragging) return;
+		dragging = PM.isDragging = false;
+		$p.removeClass('pane-dragging');
+		if (e.cancelable) e.preventDefault(); //no click at the end of a drag
+		triggerCallbacks();
+	}
+
+	//native listeners as jquery cannot register non-passive ones (needed to block scrolling)
+	pane.addEventListener('touchstart', function(e) {
+		cancelPress();
+		if (dragging) return;
+		var header = $(e.target).closest('.overlay-header')[0];
+		if (!header || e.touches.length != 1 || $(e.target).closest('a, input, button').length) return;
+
+		startX = e.touches[0].clientX;
+		startY = e.touches[0].clientY;
+		timer = window.setTimeout(function(){ beginDrag(header); }, LONG_PRESS_MS);
+	}, { passive: true });
+
+	pane.addEventListener('touchmove', function(e) {
+		var t = e.touches[0];
+		if (dragging) {
+			e.preventDefault();
+			PM.movePane($p, t.clientX - grabX, t.clientY - grabY);
+		}
+		else if (timer && Math.max(Math.abs(t.clientX - startX), Math.abs(t.clientY - startY)) > LONG_PRESS_TOLERANCE)
+			cancelPress();
+	}, { passive: false });
+
+	pane.addEventListener('touchend', endDrag, { passive: false });
+	pane.addEventListener('touchcancel', endDrag, { passive: false });
+
+	//no system menu on long press
+	$p.on('contextmenu', '.overlay-header', function(e){ e.preventDefault(); });
+}
+
+//keep moved panes on screen when the device is rotated
+if (window.isMobileDevice) $(window).on('resize', function() {
+	if (PM.isDragging) return;
+	$('div.overlay.popup:visible').each(function() {
+		var $p = $(this);
+		if (!$p.data('moved')) return;
+		PM.movePane($p, parseInt(this.style.getPropertyValue('--pane-left')), parseInt(this.style.getPropertyValue('--pane-top')));
+	});
+});
+
+
+////////////////////////////////////////////////////////////
 // concise serialization of open panes: ref1@x@y:ref2@x@y:ref3@x@y
 ////////////////////////////////////////////////////////////
 
@@ -268,6 +397,8 @@ PM.serializePanes = function() {
 			
 			ref = encodeURIComponent(ref).replace(/%20/g, '+');
 			ref += '@'+Math.round(right) +'@'+Math.round(pos.top);
+			//detached from the bottom sheet on a phone
+			if ($p.hasClass('mobile-floating')) ref += '@f';
 			
 			refs.push(ref);
 		}
@@ -285,6 +416,13 @@ PM.deSerializePanes = function(serialized) {
 		try {
 			//open popup
 			PM.openPane(decodeURIComponent(res[1].replace('+',' ')), { right: res[2]+'px', top: res[3]+'px' });
+
+			if (/@f$/.test(ref) && PM.isSheetLayout()) {
+				var $p = $('div.overlay.popup').last();
+				PM.floatPane($p);
+				PM.movePane($p, window.innerWidth - $p.outerWidth() - parseInt(res[2]), parseInt(res[3]));
+				triggerCallbacks();
+			}
 		} catch(e) { console.log(e); }
 	}
 }
